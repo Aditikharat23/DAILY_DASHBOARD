@@ -95,8 +95,20 @@ for label, page, word in VIDEOS:
     else:
         videos += f'<p><a href="{page}/videos">Open {esc(label)} on YouTube</a></p>'
 
+# Today's picks: the newest story in each section, from the sources above
+seen = cache.get("seen", {})
+
+def is_new(i):
+    first = seen.setdefault(i["link"], time.time())
+    return time.time() - first < 20 * 3600
+
+def row(i, tag=""):
+    badge = "🆕 " if is_new(i) else ""
+    return (f'<li><a href="{esc(i["link"])}">{badge}{esc(i["title"])}</a>'
+            f'<small>{esc(tag or i["source"])} · {date(i["time"])}</small></li>')
+
 cutoff = time.time() - MAX_AGE_DAYS * 86400
-body = ""
+body, picks = "", ""
 for section, feeds in SECTIONS.items():
     # take turns between sources so one busy site does not fill the section
     queues = [sorted((i for i in entries(*f) if not i["time"] or i["time"] > cutoff),
@@ -106,10 +118,13 @@ for section, feeds in SECTIONS.items():
         for q in queues:
             if q and len(picked) < PER_SECTION:
                 picked.append(q.pop(0))
-    rows = "".join(f'<li><a href="{esc(i["link"])}">{esc(i["title"])}</a>'
-                   f'<small>{esc(i["source"])} {date(i["time"])}</small></li>' for i in picked)
+    rows = "".join(row(i) for i in picked)
+    latest = max(picked, key=lambda i: i["time"], default=None)
+    if latest and latest["time"] > time.time() - 48 * 3600:
+        picks += row(latest, section + " · " + latest["source"])
     body += f"<section><h2>{section}</h2><ul>{rows or '<li>Nothing new in the last two weeks.</li>'}</ul></section>"
 
+body = f"<section><h2>⭐ Today's picks</h2><ul>{picks or '<li>Nothing from the last two days.</li>'}</ul></section>" + body
 note = f"<footer>Could not load today: {esc(', '.join(failed))}.</footer>" if failed else ""
 TEMPLATE = r"""<!doctype html><html lang="en"><head><meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1"><title>Command deck</title>
@@ -139,7 +154,7 @@ form{display:flex;flex-wrap:wrap;gap:.5rem}form input{flex:1;min-width:10rem}
 textarea{box-sizing:border-box;width:100%;font:inherit;color:var(--fg);background:var(--panel);border:2px solid var(--pink);padding:.75rem}
 li>div{flex:1}progress{display:block;width:100%;accent-color:var(--pink)}.num{min-width:0!important;width:4rem}
 </style></head><body>
-<header><h1>Command deck</h1><small>Brief updated __UPDATED__</small></header>
+<header><h1>Command deck</h1><small>Brief updated __UPDATED__ at __CLOCK__ IST</small></header>
 <nav><a href="#brief">📡 Brief</a><a href="#goals">🎯 Goals</a><a href="#calendar">🗓️ Calendar</a><a href="#diary">📓 Diary</a><a href="#projects">🚀 Projects</a><a href="#progress">📈 Progress</a></nav>
 
 <div id="brief"><div class="grid">__VIDEOS__</div><main class="grid news">__BODY__</main>__NOTE__</div>
@@ -289,7 +304,9 @@ onhashchange=route;route();
 </script></body></html>"""
 
 page = (TEMPLATE.replace("__UPDATED__", date(time.time())).replace("__VIDEOS__", videos)
+        .replace("__CLOCK__", datetime.now(timezone(timedelta(hours=5, minutes=30))).strftime("%H:%M"))
         .replace("__BODY__", body).replace("__NOTE__", note))
 
 open("index.html", "w", encoding="utf-8").write(page)
+cache["seen"] = {k: v for k, v in seen.items() if time.time() - v < 30 * 86400}
 json.dump(cache, open("cache.json", "w"))
